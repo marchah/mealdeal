@@ -16,6 +16,8 @@ export default tseslint.config(
       '**/*.config.{js,ts,mjs}',
       '**/scripts/**',
       'eslint.config.js',
+      // Git-ignored receipt photos and spike scripts, which `eslint .` reads anyway.
+      'receipts/**',
     ],
   },
 
