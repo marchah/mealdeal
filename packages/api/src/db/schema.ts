@@ -226,6 +226,7 @@ export const receiptLines = sqliteTable(
     weightUnit: text('weight_unit').$type<Unit>(),
     lineTotal: real('line_total').notNull(),
     discount: real('discount'),
+    savings: real('savings'),
     taxFlag: text('tax_flag'),
     flags: text('flags', { mode: 'json' }).$type<ReceiptLineFlag[]>().notNull().default([]),
     // set null on both links: losing an item or an entry un-matches the line rather than erasing

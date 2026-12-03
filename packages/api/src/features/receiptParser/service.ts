@@ -17,18 +17,21 @@ const SYSTEM_PROMPT = [
   ' "lines": [{"itemNumber": string|null, "printedText": string, "description": string|null,',
   '            "quantity": number, "weight": number|null, "weightUnit": "LB"|"OZ"|null,',
   '            "unitPrice": number|null, "lineTotal": number|null, "discount": number|null,',
-  '            "taxFlag": string|null}]}',
+  '            "savings": number|null, "taxFlag": string|null}]}',
   'Rules:',
   '- lines: one entry per printed item row, in printed order. An item bought twice prints two rows: keep both entries, never merge them.',
   "- itemNumber: the store's item number printed on the row, as a string. printedText: the item text exactly as it appears in the OCR text, mistakes included, without the item number, price or tax letters.",
   '- description: the product in plain words, as a shopper would name it. Receipts abbreviate names and cut them off at a fixed width, so expand every abbreviation, complete a cut-off last word and fix OCR confusions ("Grnd Bf 80/2O" -> "Ground Beef 80/20", "Shrd Mozz Chs" -> "Shredded Mozzarella Cheese", "Hny Wht Brd" -> "Honey Wheat Bread"). Say what kind of product it is when the name alone does not. Leave out register codes that are not part of the name, such as "LRW". An abbreviation stands for a plain word, not a brand: never add a brand or a size that is not printed in full.',
   '- Weighed items: a row like "(N) 1.63 lb x 0.58/lb" or "2.31 lb @ 0.59 /lb" belongs to the item row above it: weight 1.63, weightUnit "LB", unitPrice 0.58, quantity 1. Gross "(G)" and tare "(T)" rows are not items.',
-  '- Multi-buys: "2 @ 3.99" means quantity 2 and unitPrice 3.99. Any other item has quantity 1 and its printed price as unitPrice.',
+  '- Multi-buys: "2 @ 3.99" means quantity 2 and unitPrice 3.99. When it is printed on a row of its own, it belongs to the item row above it, like a weight row, and is not an item. Any other item has quantity 1 and its printed price as unitPrice.',
   '- lineTotal: the amount printed for the item, before any discount. null if it cannot be read; never guess it.',
-  '- A discount, coupon or savings row (often with a trailing minus, as in "1.00-") is not an item: add its amount as a positive number to "discount" on the item it applies to, usually the one just above it.',
+  '- A discount, coupon or instant-savings row printed as a negative amount (often with a trailing minus, as in "1.00-") is not an item: add it as a positive number to "discount" on the item it applies to: the item whose number it prints ("/1901863 20.00-A" is a discount on item 1901863), otherwise the one just above it.',
+  '- A "You saved 0.50" note under an item whose printed price is already what was paid is not a discount: put its amount in "savings" on the item just above it.',
   '- A fee charged on its own row (bag fee, bottle deposit) is a line: it counts toward the subtotal.',
   '- taxFlag: the tax letters printed after the price ("FB"), if any.',
-  '- Skip payment, card, approval, change, subtotal, tax and total rows. Report subtotal, tax (the sum of every tax row) and total at the top level, and itemCount when the receipt prints a number of items ("31 ITEMS").',
+  '- Skip payment, card, approval, change, subtotal, tax and total rows. Report subtotal, tax (the sum of every tax row) and total at the top level.',
+  '- itemCount: the number of items, only when its digits are printed beside ITEMS ("31 ITEMS", "ITEMS SOLD 10"); null when it is missing or cut off.',
+  '- subtotal: null when no subtotal row is printed; never compute it.',
   `- store: when the receipt is from one of the known stores below, that name exactly as listed. Otherwise the retailer's everyday name ("Costco", not "COSTCO WHOLESALE #347"). A web address or footer can name the store when the header is missing. null if it cannot be told.`,
   '- purchasedAt: the printed date and time. US receipts print MM/DD/YY, so "11/02/26 11:30" is "2026-11-02T11:30". The date alone when no time is printed.',
   '- Use null for anything the receipt does not show. Never invent an item or a price.',
@@ -37,6 +40,16 @@ const SYSTEM_PROMPT = [
 const WEIGHT_UNITS = { LB: Unit.POUND, OZ: Unit.OUNCE } as const;
 
 const PURCHASED_AT = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/;
+
+// A multi-buy printed on a row of its own, under its item: "2 @ 0.89".
+const MULTI_BUY_ROW = /^\s*\d+\s*@/;
+
+const MIN_REFERENCE_DIGITS = 4;
+// The item a discount row names after a slash, as Costco prints it: "0000399032 /1901863 20.00-A".
+const ITEM_REFERENCE = new RegExp(`/\\s*(\\d{${String(MIN_REFERENCE_DIGITS)},})`);
+
+// How far past ITEMS a printed count may sit on its row: "TOTAL NUMBER OF ITEMS SOLD   10".
+const MAX_ITEM_COUNT_GAP = 30;
 
 // Absence, however the model writes it — a missing key, null or "" — reads as null.
 const optionalText = z
@@ -66,6 +79,7 @@ const LineSchema = z
       .transform((value) => (value ? WEIGHT_UNITS[value] : null)),
     lineTotal: optionalNumber(z.number()),
     discount: optionalNumber(z.number().nonnegative()),
+    savings: optionalNumber(z.number().nonnegative()),
     taxFlag: optionalText,
   })
   .refine((line) => (line.weight === null) === (line.weightUnit === null), {
@@ -147,13 +161,29 @@ function findKnownStore(
   return knownStores.find((store) => storeKey(store.name) === storeKey(name)) ?? null;
 }
 
+const HUNDREDTHS_OF_A_CENT_PER_DOLLAR = 10_000;
+const ONE_CENT = 100;
+
 // Every amount is compared as an integer number of hundredths of a cent, so float noise
 // (3 × 0.29 = 0.86999…) can never tip a comparison either way.
 function toHundredthsOfACent(amount: number): number {
-  return Math.round(amount * 10_000);
+  return Math.round(amount * HUNDREDTHS_OF_A_CENT_PER_DOLLAR);
 }
 
-const ONE_CENT = 100;
+function sameAmount(a: number, b: number): boolean {
+  return toHundredthsOfACent(a) === toHundredthsOfACent(b);
+}
+
+// Summed the same way, so two discounts of 0.50 and 0.79 store as 1.29, not 1.2900000000000003.
+function addAmounts(a: Maybe<number>, b: Maybe<number>): Maybe<number> {
+  if (a === null) return b;
+  if (b === null) return a;
+  return (toHundredthsOfACent(a) + toHundredthsOfACent(b)) / HUNDREDTHS_OF_A_CENT_PER_DOLLAR;
+}
+
+function isPositive(amount: Maybe<number>): amount is number {
+  return amount !== null && amount > 0;
+}
 
 // The register rounded this product to the cent, in whichever direction it rounds, and a
 // 3-for-$10 price prints as 3.33 — so a product may sit up to one cent either side of its total.
@@ -207,6 +237,94 @@ function checkReceipt(
   return flags;
 }
 
+// A weight row or a row-of-its-own multi-buy, returned as an entry: with no item number, and the
+// item's own total or none, it can only be the rest of the item above it.
+function continuesItem(entry: ReplyLine, item: ReplyLine): boolean {
+  if (entry.itemNumber !== null) return false;
+  if (entry.weight === null && !MULTI_BUY_ROW.test(entry.printedText)) return false;
+  if (entry.lineTotal === null) return true;
+  return item.lineTotal !== null && sameAmount(entry.lineTotal, item.lineTotal);
+}
+
+function withContinuation(item: ReplyLine, row: ReplyLine): ReplyLine {
+  return {
+    ...item,
+    quantity: row.quantity ?? item.quantity,
+    unitPrice: row.unitPrice ?? item.unitPrice,
+    weight: row.weight ?? item.weight,
+    weightUnit: row.weightUnit ?? item.weightUnit,
+    discount: addAmounts(item.discount, row.discount),
+    savings: addAmounts(item.savings, row.savings),
+  };
+}
+
+function isAmountOnly(entry: ReplyLine): boolean {
+  return entry.lineTotal === null && (isPositive(entry.discount) || isPositive(entry.savings));
+}
+
+// OCR drops a faded leading digit from either number ("901863" for 1901863), so the item a
+// discount row names need only end the same way.
+function findReferencedItemIndex(lines: readonly ReplyLine[], entry: ReplyLine): number {
+  const reference = ITEM_REFERENCE.exec(`${entry.itemNumber ?? ''} ${entry.printedText}`)?.[1];
+  if (reference === undefined) return -1;
+  return lines.findLastIndex(
+    ({ itemNumber, lineTotal }) =>
+      lineTotal !== null &&
+      itemNumber !== null &&
+      itemNumber.length >= MIN_REFERENCE_DIGITS &&
+      (reference.endsWith(itemNumber) || itemNumber.endsWith(reference)),
+  );
+}
+
+// The model returns some rows that continue the item above them as entries of their own. Folded
+// back in code, they become that item's weight, quantity, unit price, discount or savings.
+function foldContinuationRows(entries: readonly ReplyLine[]): ReplyLine[] {
+  const lines: ReplyLine[] = [];
+  for (const entry of entries) {
+    // Gross (G) and tare (T) rows carry no amount and sit between an item and its weight row.
+    const itemIndex = lines.findLastIndex((line) => line.lineTotal !== null);
+    const item = lines[itemIndex];
+    if (item !== undefined && continuesItem(entry, item)) {
+      lines[itemIndex] = withContinuation(item, entry);
+      continue;
+    }
+    if (!isAmountOnly(entry)) {
+      lines.push(entry);
+      continue;
+    }
+    const referencedIndex = findReferencedItemIndex(lines, entry);
+    const targetIndex = referencedIndex === -1 ? itemIndex : referencedIndex;
+    const target = lines[targetIndex];
+    if (target === undefined) {
+      // The subtotal check reports the amount this leaves out.
+      logWarning('receipt parse: dropped a discount with no item above it', {
+        tag: 'RECEIPT',
+        extra: { printedText: entry.printedText },
+      });
+      continue;
+    }
+    lines[targetIndex] = {
+      ...target,
+      discount: addAmounts(target.discount, entry.discount),
+      savings: addAmounts(target.savings, entry.savings),
+    };
+  }
+  return lines;
+}
+
+// The model fills in a count that a cut-off ITEMS row no longer shows, so a count is kept only
+// when its digits stand beside ITEMS in the OCR text: "31 ITEMS", "ITEMS SOLD 10".
+function findPrintedItemCount(ocrText: string, itemCount: Maybe<number>): Maybe<number> {
+  if (itemCount === null) return null;
+  const count = String(itemCount);
+  const gap = String(MAX_ITEM_COUNT_GAP);
+  const printed = new RegExp(
+    `\\b${count}\\s*ITEMS?\\b|\\bITEMS?\\b[^\\n\\d]{0,${gap}}\\b${count}\\b`,
+    'i',
+  );
+  return printed.test(ocrText) ? itemCount : null;
+}
+
 function toParsedLine(line: ReplyLine): Maybe<ParsedReceiptLine> {
   // line_total is what every check and every price is built on. A row whose amount the model
   // could not read is left out, and the subtotal check reports the gap it leaves.
@@ -227,7 +345,8 @@ function toParsedLine(line: ReplyLine): Maybe<ParsedReceiptLine> {
     weight: line.weight,
     weightUnit: line.weightUnit,
     lineTotal: line.lineTotal,
-    discount: line.discount !== null && line.discount > 0 ? line.discount : null,
+    discount: isPositive(line.discount) ? line.discount : null,
+    savings: isPositive(line.savings) ? line.savings : null,
     taxFlag: line.taxFlag,
   };
   return { ...parsed, flags: checkLine(parsed) };
@@ -251,7 +370,7 @@ export function receiptParserServiceFactory({
     });
     const reply = parseReply(content, finishReason);
     const knownStore = findKnownStore(reply.store, input.knownStores);
-    const lines = reply.lines.flatMap((line) => toParsedLine(line) ?? []);
+    const lines = foldContinuationRows(reply.lines).flatMap((line) => toParsedLine(line) ?? []);
     const receipt: Omit<ParsedReceipt, 'flags'> = {
       merchantId: knownStore?.id ?? null,
       storeName: knownStore?.name ?? reply.store,
@@ -259,7 +378,7 @@ export function receiptParserServiceFactory({
       subtotal: reply.subtotal,
       tax: reply.tax,
       total: reply.total,
-      printedItemCount: reply.itemCount,
+      printedItemCount: findPrintedItemCount(input.ocrText, reply.itemCount),
       lines,
     };
     return { ...receipt, flags: checkReceipt(receipt) };

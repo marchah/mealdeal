@@ -49,6 +49,7 @@ const line = (over: Partial<ParsedReceiptLine> = {}): ParsedReceiptLine => ({
   weightUnit: null,
   lineTotal: 0.89,
   discount: null,
+  savings: null,
   taxFlag: null,
   flags: [],
   ...over,
@@ -148,7 +149,7 @@ describe('receiptService', () => {
       id,
       parse(
         [
-          line({ itemNumber: '717662', taxFlag: 'FB' }),
+          line({ itemNumber: '717662', taxFlag: 'FB', discount: 0.2, savings: 0.5 }),
           line({
             printedText: 'Bananas',
             unitPrice: 0.58,
@@ -169,7 +170,10 @@ describe('receiptService', () => {
       [0, 'Org Black Beans', ReceiptLineDecision.PENDING],
       [1, 'Bananas', ReceiptLineDecision.PENDING],
     ]);
+    expect(lines[0]).toMatchObject({ discount: 0.2, savings: 0.5 });
     expect(lines[1]).toMatchObject({
+      discount: null,
+      savings: null,
       weight: 1.63,
       weightUnit: Unit.POUND,
       flags: [ReceiptLineFlag.LINE_TOTAL_MISMATCH],

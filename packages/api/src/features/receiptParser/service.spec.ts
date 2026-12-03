@@ -8,9 +8,12 @@ import type { JsonChatCompletion, JsonChatCompletionRequest } from '../../ingest
 import { receiptParserServiceFactory } from './service';
 import type { ParsedReceipt } from './types';
 
-// The Aldi receipt is slice 0's, redacted: card and terminal identifiers zeroed, items, prices,
-// tax letters, totals and the date as printed. Its reply is the one the spike recorded from the
-// model, with the descriptions corrected by hand. Every other receipt here is synthetic.
+// The receipts in test/fixtures are slice 0's, redacted: card, membership, terminal and
+// transaction identifiers zeroed, phone numbers and people's names removed; items, prices, tax
+// letters, totals and dates as printed. The first Aldi receipt's reply is the one the spike
+// recorded, with the descriptions corrected by hand. The other five replies are the model's own,
+// unedited, including the rows it returned as entries of their own although they continue the
+// item above. Every other receipt here is synthetic.
 const fixture = (name: string) =>
   readFileSync(new URL(`../../../test/fixtures/receiptParser/${name}`, import.meta.url), 'utf8');
 const ALDI_OCR_TEXT = fixture('aldi-2026-11-02.txt');
@@ -19,6 +22,8 @@ const ALDI_REPLY = fixture('aldi-2026-11-02.reply.json');
 const KNOWN_STORES = [
   { id: 'merchant-costco', name: 'Costco' },
   { id: 'merchant-aldi', name: 'Aldi' },
+  { id: 'merchant-food-lion', name: 'Food Lion' },
+  { id: 'merchant-harris-teeter', name: 'Harris Teeter' },
 ];
 
 const aldiLine = (
@@ -37,6 +42,7 @@ const aldiLine = (
   weightUnit: null,
   lineTotal: price,
   discount: null,
+  savings: null,
   taxFlag,
   flags: [],
 });
@@ -104,12 +110,14 @@ const ALDI_EXPECTED: ParsedReceipt = {
 type WireLine = Record<string, unknown>;
 type WireReply = Record<string, unknown> & { lines: WireLine[] };
 
-/** The Aldi reply, edited the way a model might have got it wrong. */
-function aldiReplyWith(edit: (reply: WireReply) => void): string {
-  const reply = JSON.parse(ALDI_REPLY) as WireReply;
-  edit(reply);
-  return JSON.stringify(reply);
+/** A recorded reply, edited the way a model might have answered instead. */
+function replyWith(reply: string, edit: (reply: WireReply) => void): string {
+  const edited = JSON.parse(reply) as WireReply;
+  edit(edited);
+  return JSON.stringify(edited);
 }
+
+const aldiReplyWith = (edit: (reply: WireReply) => void) => replyWith(ALDI_REPLY, edit);
 
 const wireLine = (over: WireLine = {}): WireLine => ({
   itemNumber: '100001',
@@ -121,9 +129,23 @@ const wireLine = (over: WireLine = {}): WireLine => ({
   unitPrice: 1.99,
   lineTotal: 1.99,
   discount: null,
+  savings: null,
   taxFlag: 'FB',
   ...over,
 });
+
+/** A row the model returned as an entry of its own: no item number, and often no amount. */
+const wireRow = (printedText: string, over: WireLine = {}): WireLine =>
+  wireLine({
+    itemNumber: null,
+    printedText,
+    description: null,
+    quantity: null,
+    unitPrice: null,
+    lineTotal: null,
+    taxFlag: null,
+    ...over,
+  });
 
 const wireReply = (over: Partial<WireReply> = {}): string =>
   JSON.stringify({
@@ -145,11 +167,23 @@ function makeService(content: Maybe<string>, finishReason: Maybe<string> = 'stop
   return { service: receiptParserServiceFactory({ jsonChatCompletion }), complete };
 }
 
-function parse(content: Maybe<string>, finishReason: Maybe<string> = 'stop') {
+function parse(
+  content: Maybe<string>,
+  {
+    finishReason = 'stop',
+    ocrText = ALDI_OCR_TEXT,
+  }: { finishReason?: Maybe<string>; ocrText?: string } = {},
+) {
   return makeService(content, finishReason).service.parseReceiptText({
-    ocrText: ALDI_OCR_TEXT,
+    ocrText,
     knownStores: KNOWN_STORES,
   });
+}
+
+/** A receipt from test/fixtures: its redacted OCR text and the model's reply to it. */
+function parseFixture(name: string, edit?: (reply: WireReply) => void) {
+  const reply = fixture(`${name}.reply.json`);
+  return parse(edit ? replyWith(reply, edit) : reply, { ocrText: fixture(`${name}.txt`) });
 }
 
 /** One synthetic line through the parser, for the per-line checks. */
@@ -170,7 +204,9 @@ describe('receiptParserService on the slice-0 Aldi receipt', () => {
 
     const [request] = complete.mock.calls[0] ?? [];
     expect(request?.user).toBe(ALDI_OCR_TEXT);
-    expect(request?.system).toContain('Known stores: ["Costco","Aldi"]');
+    expect(request?.system).toContain(
+      'Known stores: ["Costco","Aldi","Food Lion","Harris Teeter"]',
+    );
     expect(request?.system).toContain('never merge them');
   });
 
@@ -199,6 +235,174 @@ describe('receiptParserService on the slice-0 Aldi receipt', () => {
   });
 });
 
+// One line as the paper receipt prints it: a single item at its price, unless `over` says else.
+const sold = (lineTotal: number, over: Partial<ParsedReceiptLine> = {}) => ({
+  lineTotal,
+  quantity: 1,
+  unitPrice: lineTotal,
+  weight: null,
+  weightUnit: null,
+  discount: null,
+  savings: null,
+  flags: [],
+  ...over,
+});
+
+// Each expectation was read off the paper receipt, and every receipt below sums to its printed
+// subtotal (or, with none printed, to its total less tax).
+describe('receiptParserService on the slice-0 second pass', () => {
+  it('folds the multi-buy rows of an Aldi receipt into the items above them', async () => {
+    const receipt = await parseFixture('aldi-2026-11-30');
+
+    expect(receipt).toMatchObject({
+      merchantId: 'merchant-aldi',
+      storeName: 'Aldi',
+      purchasedAt: new Date(2026, 10, 30, 11, 44),
+      subtotal: 97.02,
+      tax: 1.94,
+      total: 98.96,
+      printedItemCount: 35,
+      flags: [],
+      lines: [
+        ...[1.59, 0.85, 1.59, 0.85, 1.79, 1.65, 1.79, 1.99, 1.85, 3.25, 1.59, 2.49].map((price) =>
+          sold(price),
+        ),
+        ...[1.49, 2.09, 1.15, 0.79, 2.95, 0.75, 2.39, 2.95, 2.99, 4.19, 0.89, 2.99].map((price) =>
+          sold(price),
+        ),
+        sold(1.78, { itemNumber: '356419', printedText: 'Mangoes', quantity: 2, unitPrice: 0.89 }),
+        sold(3.38, {
+          itemNumber: '356596',
+          printedText: 'Pomegranate',
+          quantity: 2,
+          unitPrice: 1.69,
+        }),
+        ...[1.85, 3.99, 6.25, 24.14, 3.49, 1.75, 3.49].map((price) => sold(price)),
+      ],
+    });
+  });
+
+  it('folds an Aldi weight row into its item, and drops an item count the photo cut off', async () => {
+    const receipt = await parseFixture('aldi-2026-11-09');
+
+    expect(receipt).toMatchObject({
+      merchantId: 'merchant-aldi',
+      purchasedAt: new Date(2026, 10, 9, 14, 40),
+      subtotal: 85.25,
+      tax: 2.24,
+      total: 87.49,
+      // The model answered 31; the count's digits are lost in a fold of the paper.
+      printedItemCount: null,
+      flags: [],
+      lines: [
+        ...[1.79, 1.35, 1.69, 1.79, 1.35, 1.79, 1.39, 1.39, 1.99, 3.49, 2.59, 8.29].map((price) =>
+          sold(price),
+        ),
+        ...[3.79, 1.99, 1.59, 2.69, 3.19, 2.45, 2.69, 2.89, 0.95, 2.79, 2.65].map((price) =>
+          sold(price),
+        ),
+        sold(2.84, {
+          itemNumber: '356558',
+          printedText: 'Envy Apples LRW',
+          unitPrice: 1.69,
+          weight: 1.68,
+          weightUnit: Unit.POUND,
+        }),
+        ...[0.75, 5.99, 1.99, 6.39, 2.69, 1.69, 2.85, 3.49].map((price) => sold(price)),
+      ],
+    });
+  });
+
+  it('puts each Costco instant saving on the item whose number it prints', async () => {
+    const receipt = await parseFixture('costco-2026-11-09');
+
+    expect(receipt).toMatchObject({
+      merchantId: 'merchant-costco',
+      purchasedAt: new Date(2026, 10, 9, 18, 56),
+      subtotal: 181.2,
+      tax: 8.24,
+      total: 189.44,
+      printedItemCount: 10,
+      flags: [],
+      lines: [
+        ...[20.99, 14.79, 11.99, 10.49, 16.99].map((price) => sold(price)),
+        // OCR lost the item number's faded first digit; the saving prints it whole.
+        sold(69.99, { itemNumber: '901863', discount: 20 }),
+        ...[18.39, 13.79, 13.79].map((price) => sold(price)),
+        sold(15.99, { itemNumber: '1930531', discount: 6 }),
+      ],
+    });
+  });
+
+  it('reads a Walmart receipt, a store it does not know, as printed', async () => {
+    const receipt = await parseFixture('walmart-2026-11-08');
+
+    expect(receipt).toMatchObject({
+      merchantId: null,
+      storeName: 'Walmart',
+      purchasedAt: new Date(2026, 10, 8, 15, 57),
+      subtotal: 180.72,
+      tax: 12.95,
+      total: 193.67,
+      printedItemCount: 7,
+      flags: [],
+      lines: [34.92, 1.84, 3.97, 5.77, 2.94, 2.28, 129].map((price) => sold(price)),
+    });
+  });
+
+  // Food Lion's prices are already net: the six of them sum to the two tax bases it prints. The
+  // model subtracted its "You saved" notes as discounts, which code cannot tell from real ones.
+  it('keeps a Food Lion receipt flagged when its savings notes come back as discounts', async () => {
+    const receipt = await parseFixture('food-lion-undated');
+
+    expect(receipt).toMatchObject({
+      merchantId: 'merchant-food-lion',
+      purchasedAt: null,
+      printedItemCount: null,
+      tax: 0.93,
+      total: 24.18,
+      flags: [ReceiptFlag.SUBTOTAL_MISMATCH],
+    });
+    expect(receipt.lines.map((line) => line.lineTotal)).toEqual([4.99, 5.49, 2.99, 1, 4.39, 4.39]);
+  });
+
+  describe('Food Lion with its notes as savings, as the prompt asks', () => {
+    const FOOD_LION_SAVINGS = [null, 0.5, null, 0.79, 4.39, 4.39];
+    const FOOD_LION_LINES = [4.99, 5.49, 2.99, 1, 4.39, 4.39].map((price, index) =>
+      sold(price, { savings: FOOD_LION_SAVINGS[index] ?? null }),
+    );
+    const asPrinted = (reply: WireReply) => {
+      reply.subtotal = null;
+      for (const line of reply.lines) line.discount = null;
+    };
+
+    it('adds up with nothing flagged when each line carries its saving', async () => {
+      const receipt = await parseFixture('food-lion-undated', (reply) => {
+        asPrinted(reply);
+        reply.lines.forEach((line, index) => {
+          line.savings = FOOD_LION_SAVINGS[index];
+        });
+      });
+
+      expect(receipt).toMatchObject({ subtotal: null, flags: [], lines: FOOD_LION_LINES });
+    });
+
+    it('folds each saving returned as an entry of its own onto the item just above it', async () => {
+      const receipt = await parseFixture('food-lion-undated', (reply) => {
+        asPrinted(reply);
+        reply.lines = reply.lines.flatMap((line, index) => {
+          const savings = FOOD_LION_SAVINGS[index];
+          return savings
+            ? [line, wireRow(`You saved   ${savings.toFixed(2)}`, { savings })]
+            : [line];
+        });
+      });
+
+      expect(receipt).toMatchObject({ flags: [], lines: FOOD_LION_LINES });
+    });
+  });
+});
+
 describe('the store', () => {
   it('lands on a known store whatever its case or spacing', async () => {
     for (const store of ['Aldi', 'ALDI', '  aldi ']) {
@@ -215,8 +419,8 @@ describe('the store', () => {
   });
 
   it('names a store it does not know without inventing a merchant for it', async () => {
-    const receipt = await parse(wireReply({ store: 'Food Lion' }));
-    expect(receipt).toMatchObject({ merchantId: null, storeName: 'Food Lion' });
+    const receipt = await parse(wireReply({ store: 'Walmart' }));
+    expect(receipt).toMatchObject({ merchantId: null, storeName: 'Walmart' });
   });
 
   it('leaves the store empty when the receipt does not say', async () => {
@@ -390,6 +594,253 @@ describe('discounts', () => {
   });
 });
 
+describe('rows that continue the item above', () => {
+  const apples = wireLine({ itemNumber: '356558', unitPrice: 1.34, lineTotal: 1.34 });
+  const grossAndTare = wireRow('(G) 0.801b-   (T) 0.011b');
+  const weightRow = (over: WireLine = {}) =>
+    wireRow('(N) 0.79 1b ×   1.69/1b', {
+      quantity: 1,
+      weight: 0.79,
+      weightUnit: 'LB',
+      unitPrice: 1.69,
+      lineTotal: 1.34,
+      ...over,
+    });
+  const weighedApples = { itemNumber: '356558', weight: 0.79, unitPrice: 1.69, lineTotal: 1.34 };
+
+  it('folds a weight row into its item, looking past the gross and tare row', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [apples, grossAndTare, weightRow()], subtotal: 1.34 }),
+    );
+
+    expect(receipt).toMatchObject({ flags: [], lines: [{ ...weighedApples, quantity: 1 }] });
+  });
+
+  it('folds a weight row with no total of its own', async () => {
+    const receipt = await parse(wireReply({ lines: [apples, weightRow({ lineTotal: null })] }));
+    expect(receipt.lines).toMatchObject([{ ...weighedApples, flags: [] }]);
+  });
+
+  it('counts a folded weight row as one item, whatever quantity the model gave it', async () => {
+    const receipt = await parse(wireReply({ lines: [apples, weightRow({ quantity: 0.79 })] }));
+    expect(receipt.lines).toMatchObject([{ quantity: 1, weight: 0.79 }]);
+  });
+
+  it('keeps a weight row a cent off the item above as a line of its own', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [apples, weightRow({ lineTotal: 1.35 })], subtotal: 1.34 }),
+    );
+
+    expect(receipt.lines).toMatchObject([{ weight: null }, { itemNumber: null, weight: 0.79 }]);
+    expect(receipt.flags).toEqual([ReceiptFlag.SUBTOTAL_MISMATCH]);
+  });
+
+  it('keeps a weighed item that prints its own number as an item', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [apples, weightRow({ itemNumber: '262770', lineTotal: 1.34 })] }),
+    );
+    expect(receipt.lines).toHaveLength(2);
+  });
+
+  const mangoes = wireLine({ itemNumber: '356419', unitPrice: 1.78, lineTotal: 1.78 });
+  const multiBuyRow = (over: WireLine = {}) =>
+    wireRow('2@   0.89', { quantity: 2, unitPrice: 0.89, lineTotal: 1.78, ...over });
+
+  it('folds a multi-buy printed on its own row into the item above', async () => {
+    const receipt = await parse(wireReply({ lines: [mangoes, multiBuyRow()], subtotal: 1.78 }));
+
+    expect(receipt).toMatchObject({
+      flags: [],
+      lines: [{ itemNumber: '356419', quantity: 2, unitPrice: 0.89, lineTotal: 1.78, flags: [] }],
+    });
+  });
+
+  it('folds a multi-buy row with no total of its own', async () => {
+    const receipt = await parse(wireReply({ lines: [mangoes, multiBuyRow({ lineTotal: null })] }));
+    expect(receipt.lines).toMatchObject([{ quantity: 2, unitPrice: 0.89, lineTotal: 1.78 }]);
+  });
+
+  it('keeps a multi-buy row a cent off the item above as a line of its own', async () => {
+    const receipt = await parse(wireReply({ lines: [mangoes, multiBuyRow({ lineTotal: 1.79 })] }));
+    expect(receipt.lines).toMatchObject([{ quantity: 1 }, { quantity: 2, lineTotal: 1.79 }]);
+  });
+
+  it('does not take an item whose name has an @ in it for a multi-buy row', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [mangoes, wireRow('Pick @ Home', { unitPrice: 1.78, lineTotal: 1.78 })] }),
+    );
+    expect(receipt.lines).toHaveLength(2);
+  });
+});
+
+describe('discount rows', () => {
+  // Costco's shape: the item, then a coupon row naming the item number after a slash.
+  const item = (itemNumber: string, lineTotal: number) =>
+    wireLine({ itemNumber, unitPrice: lineTotal, lineTotal });
+  const discountRow = (itemNumber: Maybe<string>, discount: number) =>
+    wireRow(`${discount.toFixed(2)}-A`, { itemNumber, discount });
+
+  it('goes to the item whose number it prints, past the items between', async () => {
+    const receipt = await parse(
+      wireReply({
+        lines: [
+          item('1901863', 69.99),
+          item('33997', 18.39),
+          discountRow('0000399032/1901863', 20),
+        ],
+        subtotal: 68.38,
+      }),
+    );
+
+    expect(receipt).toMatchObject({
+      flags: [],
+      lines: [
+        { itemNumber: '1901863', discount: 20 },
+        { itemNumber: '33997', discount: null },
+      ],
+    });
+  });
+
+  it('matches an item number that lost a leading digit, either side', async () => {
+    for (const [itemNumber, reference] of [
+      ['901863', '0000399032/1901863'],
+      ['1901863', '0000399032 / 901863'],
+    ] as const) {
+      const receipt = await parse(
+        wireReply({
+          lines: [item(itemNumber, 69.99), item('33997', 18.39), discountRow(reference, 20)],
+        }),
+      );
+      expect(receipt.lines.map((line) => line.discount)).toEqual([20, null]);
+    }
+  });
+
+  it('reads the number from the printed text when the model left it there', async () => {
+    const receipt = await parse(
+      wireReply({
+        lines: [
+          item('1930531', 15.99),
+          item('33997', 18.39),
+          wireRow('0000399649 /1930531   6.00-E', { discount: 6 }),
+        ],
+      }),
+    );
+    expect(receipt.lines.map((line) => line.discount)).toEqual([6, null]);
+  });
+
+  it('goes to the item just above when the number it prints matches no item', async () => {
+    const receipt = await parse(
+      wireReply({
+        lines: [
+          item('1901863', 69.99),
+          item('33997', 18.39),
+          discountRow('0000399032/5550123', 20),
+        ],
+      }),
+    );
+    expect(receipt.lines.map((line) => line.discount)).toEqual([null, 20]);
+  });
+
+  it('goes to the item just above when it prints no number', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [item('1901863', 69.99), item('33997', 18.39), discountRow(null, 1)] }),
+    );
+    expect(receipt.lines.map((line) => line.discount)).toEqual([null, 1]);
+  });
+
+  // A short number would end too many others by chance.
+  it('needs four digits on each side to match by number', async () => {
+    const fourDigits = await parse(
+      wireReply({
+        lines: [item('1863', 69.99), item('33997', 18.39), discountRow('/1901863', 20)],
+      }),
+    );
+    expect(fourDigits.lines.map((line) => line.discount)).toEqual([20, null]);
+
+    const threeDigits = await parse(
+      wireReply({ lines: [item('863', 69.99), item('33997', 18.39), discountRow('/1901863', 20)] }),
+    );
+    expect(threeDigits.lines.map((line) => line.discount)).toEqual([null, 20]);
+
+    const shortReference = await parse(
+      wireReply({ lines: [item('1901863', 69.99), item('33997', 18.39), discountRow('/863', 20)] }),
+    );
+    expect(shortReference.lines.map((line) => line.discount)).toEqual([null, 20]);
+  });
+
+  it('adds a second discount on one item to the first, to the cent', async () => {
+    const receipt = await parse(
+      wireReply({
+        lines: [item('100001', 4.99), discountRow(null, 0.5), discountRow(null, 0.79)],
+        subtotal: 3.7,
+      }),
+    );
+
+    expect(receipt.lines[0]?.discount).toBe(1.29);
+    expect(receipt.flags).toEqual([]);
+  });
+
+  it('is left out with nothing above it to apply to, and the subtotal reports it', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [discountRow(null, 1), item('100001', 4.99)], subtotal: 3.99 }),
+    );
+
+    expect(receipt.lines).toMatchObject([{ itemNumber: '100001', discount: null }]);
+    expect(receipt.flags).toEqual([ReceiptFlag.SUBTOTAL_MISMATCH]);
+  });
+});
+
+describe('savings', () => {
+  // Food Lion's shape: the price printed is already what was paid, and the note says by how much.
+  const tillamook = wireLine({
+    printedText: 'TILLAMOOK LMTD ED 2',
+    unitPrice: 5.49,
+    lineTotal: 5.49,
+  });
+
+  it('keeps a "You saved" amount apart from the discount, and out of the arithmetic', async () => {
+    const receipt = await parse(
+      wireReply({
+        lines: [{ ...tillamook, savings: 0.5 }],
+        subtotal: 5.49,
+        tax: 0.11,
+        total: 5.6,
+      }),
+    );
+
+    expect(receipt).toMatchObject({
+      flags: [],
+      lines: [{ lineTotal: 5.49, discount: null, savings: 0.5, flags: [] }],
+    });
+  });
+
+  it('still subtracts a real discount on a line that also has savings', async () => {
+    const receipt = await parse(
+      wireReply({ lines: [{ ...tillamook, discount: 1, savings: 0.5 }], subtotal: 4.49 }),
+    );
+    expect(receipt).toMatchObject({ flags: [], lines: [{ discount: 1, savings: 0.5 }] });
+  });
+
+  it('folds a savings-only entry onto the item just above it', async () => {
+    const receipt = await parse(
+      wireReply({
+        lines: [wireLine(), tillamook, wireRow('You saved   0.50', { savings: 0.5 })],
+        subtotal: 7.48,
+      }),
+    );
+
+    expect(receipt).toMatchObject({
+      flags: [],
+      lines: [{ savings: null }, { printedText: 'TILLAMOOK LMTD ED 2', savings: 0.5 }],
+    });
+  });
+
+  it('reads a zero saving as none', async () => {
+    const line = await parseLine({ savings: 0 });
+    expect(line?.savings).toBeNull();
+  });
+});
+
 describe('lines − discounts against the subtotal', () => {
   const twoLines = [
     wireLine({ unitPrice: 1.25, lineTotal: 1.25 }),
@@ -467,24 +918,61 @@ describe('subtotal + tax against the total', () => {
 
 describe('the printed item count', () => {
   const lines = [wireLine(), wireLine({ quantity: 2, unitPrice: 1.99, lineTotal: 3.98 })];
+  const printing = (ocrText: string) => ({ ocrText });
+  const countFrom = async (itemCount: number, ocrText: string) =>
+    (await parse(wireReply({ lines, itemCount }), printing(ocrText))).printedItemCount;
 
   it('passes when it matches the lines, or their quantities', async () => {
     for (const itemCount of [2, 3]) {
-      const receipt = await parse(wireReply({ lines, itemCount }));
+      const receipt = await parse(
+        wireReply({ lines, itemCount }),
+        printing(`${String(itemCount)} ITEMS`),
+      );
       expect(receipt).toMatchObject({ printedItemCount: itemCount, flags: [] });
     }
   });
 
   it('flags a count that matches neither', async () => {
     for (const itemCount of [1, 4, 0]) {
-      const receipt = await parse(wireReply({ lines, itemCount }));
+      const receipt = await parse(
+        wireReply({ lines, itemCount }),
+        printing(`${String(itemCount)} ITEMS`),
+      );
       expect(receipt.flags).toEqual([ReceiptFlag.ITEM_COUNT_MISMATCH]);
     }
   });
 
   it('is not checked when the receipt prints no count', async () => {
-    const receipt = await parse(wireReply({ lines, itemCount: null }));
+    const receipt = await parse(wireReply({ lines, itemCount: null }), printing('3 ITEMS'));
     expect(receipt).toMatchObject({ printedItemCount: null, flags: [] });
+  });
+
+  // The model answered 31 for an Aldi receipt whose count was cut off below "ITEMS".
+  it('drops a count whose digits are not printed beside ITEMS, and checks nothing', async () => {
+    const receipt = await parse(
+      wireReply({ lines, itemCount: 31 }),
+      printing('TOTA   $87.49\nITEMS\ndit Card   $87.49'),
+    );
+    expect(receipt).toMatchObject({ printedItemCount: null, flags: [] });
+  });
+
+  it('reads a count printed after ITEMS on the same row, in any case', async () => {
+    expect(await countFrom(10, 'TOTAL NUMBER OF ITEMS SOLD   10')).toBe(10);
+    expect(await countFrom(10, 'Items   Sold: 10')).toBe(10);
+    expect(await countFrom(7, '# ITEMS SOLD 7')).toBe(7);
+    expect(await countFrom(1, '1 ITEM')).toBe(1);
+  });
+
+  it('looks up to 30 characters past ITEMS, and no further', async () => {
+    expect(await countFrom(2, `ITEMS${' '.repeat(30)}2`)).toBe(2);
+    expect(await countFrom(2, `ITEMS${' '.repeat(31)}2`)).toBeNull();
+  });
+
+  it('needs the whole number, on the same row', async () => {
+    expect(await countFrom(2, '12 ITEMS')).toBeNull();
+    expect(await countFrom(2, 'ITEMS SOLD 21')).toBeNull();
+    expect(await countFrom(2, 'ITEMS SOLD 5 2')).toBeNull();
+    expect(await countFrom(2, 'ITEMS\n2')).toBeNull();
   });
 
   it('rejects a count that is not a whole number', async () => {
@@ -502,6 +990,7 @@ describe('a line with no readable total', () => {
         subtotal: 3.98,
         itemCount: 2,
       }),
+      { ocrText: 'Faded\n100001 Test Item   1.99 FB\nSUBTOTAL   3.98\n2 ITEMS' },
     );
 
     expect(receipt.lines.map((line) => line.printedText)).toEqual(['Test Item']);
@@ -558,6 +1047,7 @@ describe('an unusable reply', () => {
     ['a unit with no weight', { lines: [wireLine({ weight: null, weightUnit: 'LB' })] }],
     ['a zero quantity', { lines: [wireLine({ quantity: 0 })] }],
     ['a negative unit price', { lines: [wireLine({ unitPrice: -1 })] }],
+    ['a negative saving', { lines: [wireLine({ savings: -0.5 })] }],
   ])('throws on %s', async (_case, over) => {
     const content = wireReply(over as Partial<WireReply>);
     await expect(parse(content)).rejects.toThrow('LLM output failed validation');
@@ -565,12 +1055,14 @@ describe('an unusable reply', () => {
   });
 
   it('reports a reply cut off at the output cap as truncation, not as bad JSON', async () => {
-    await expect(parse(ALDI_REPLY.slice(0, 500), 'length')).rejects.toBeInstanceOf(
-      ExtractionTruncatedError,
-    );
+    await expect(
+      parse(ALDI_REPLY.slice(0, 500), { finishReason: 'length' }),
+    ).rejects.toBeInstanceOf(ExtractionTruncatedError);
   });
 
   it('reports truncation even when the cut-off reply happens to parse', async () => {
-    await expect(parse(ALDI_REPLY, 'length')).rejects.toBeInstanceOf(ExtractionTruncatedError);
+    await expect(parse(ALDI_REPLY, { finishReason: 'length' })).rejects.toBeInstanceOf(
+      ExtractionTruncatedError,
+    );
   });
 });

@@ -31,6 +31,7 @@ ReceiptLineRef.implement({
     weightUnit: t.expose('weightUnit', { type: UnitRef, nullable: true }),
     lineTotal: t.exposeFloat('lineTotal'),
     discount: t.exposeFloat('discount', { nullable: true }),
+    savings: t.exposeFloat('savings', { nullable: true }),
     taxFlag: t.exposeString('taxFlag', { nullable: true }),
     flags: t.expose('flags', { type: [ReceiptLineFlagRef] }),
   }),

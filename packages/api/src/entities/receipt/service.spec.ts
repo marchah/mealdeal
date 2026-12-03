@@ -61,6 +61,7 @@ const makeParsedLine = (over: Partial<ParsedReceiptLine> = {}): ParsedReceiptLin
   weightUnit: null,
   lineTotal: 0.89,
   discount: null,
+  savings: null,
   taxFlag: 'FB',
   flags: [],
   ...over,

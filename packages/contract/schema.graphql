@@ -399,6 +399,7 @@ type ReceiptLine {
   position: Int!
   printedText: String!
   quantity: Float!
+  savings: Float
   taxFlag: String
   unitPrice: Float
   weight: Float

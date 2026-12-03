@@ -102,6 +102,8 @@ export interface ReceiptLine {
   weightUnit: Maybe<Unit>;
   lineTotal: number;
   discount: Maybe<number>;
+  /** "You saved" under a price that is already what was paid: informational, never subtracted. */
+  savings: Maybe<number>;
   taxFlag: Maybe<string>;
   flags: ReceiptLineFlag[];
   pantryItemId: Maybe<string>;
@@ -151,6 +153,8 @@ export interface ParsedReceiptLine {
   weightUnit: Maybe<Unit>;
   lineTotal: number;
   discount: Maybe<number>;
+  /** "You saved" under a price that is already what was paid: informational, never subtracted. */
+  savings: Maybe<number>;
   taxFlag: Maybe<string>;
   flags: ReceiptLineFlag[];
 }
