@@ -10,6 +10,7 @@ import { settings } from '../../src/common/settings';
 import type { Maybe } from '../../src/common/types';
 import { createDb } from '../../src/db/client';
 import { merchants, receiptImages, receipts } from '../../src/db/schema';
+import type { ParsedReceiptLine } from '../../src/entities/receipt/types';
 import type { getServices } from '../../src/services';
 import { resetDb } from './resetDb';
 
@@ -26,6 +27,8 @@ const OCR_BOXES = fixture('paddleocr/aldi-2026-11-02.json');
 // The rows the OCR stage rebuilds from those boxes; the fixture file ends in a newline they lack.
 const OCR_TEXT = fixture('receiptParser/aldi-2026-11-02.txt').trimEnd();
 const LLM_REPLY = fixture('receiptParser/aldi-2026-11-02.reply.json');
+// What the LLM stub answers when it does not fail; a test may swap in another reply.
+let llmReply = LLM_REPLY;
 
 type StubMode = 'ok' | 'fail';
 
@@ -87,7 +90,7 @@ const llmStub = await startStub((stub, req, res) => {
         index: 0,
         message: {
           role: 'assistant',
-          content: stub.mode === 'fail' ? 'Sorry, I cannot read that receipt.' : LLM_REPLY,
+          content: stub.mode === 'fail' ? 'Sorry, I cannot read that receipt.' : llmReply,
         },
         finish_reason: 'stop',
       },
@@ -143,6 +146,7 @@ beforeEach(async () => {
   await resetDb();
   ocrStub.mode = 'ok';
   llmStub.mode = 'ok';
+  llmReply = LLM_REPLY;
   ocrStub.requests = [];
   llmStub.requests = [];
 });
@@ -168,7 +172,10 @@ const errors = (...types: string[]) =>
 const RECEIPT_FIELDS = `
   id status failedStage error purchasedAt subtotal tax total flags photoCount createdAt
   merchant { id name }
-  lines { position itemNumber printedText quantity unitPrice weight weightUnit lineTotal taxFlag flags }
+  lines {
+    position itemNumber printedText quantity unitPrice weight weightUnit lineTotal discount savings
+    taxFlag flags
+  }
 `;
 
 interface ReceiptData {
@@ -186,8 +193,12 @@ interface ReceiptData {
   lines: {
     position: number;
     itemNumber: Maybe<string>;
+    quantity: number;
+    unitPrice: Maybe<number>;
     lineTotal: number;
     weight: Maybe<number>;
+    discount: Maybe<number>;
+    savings: Maybe<number>;
   }[];
 }
 
@@ -341,6 +352,39 @@ describe('uploadReceipt and the pipeline', () => {
     expect(parsed.merchant).toEqual({ id: aldiId, name: 'Aldi' });
     expect(await countRows(merchants)).toBe(1);
     expect(llmStub.requests[0]?.body.toString()).toContain('Known stores: [\\"Aldi\\"]');
+  }, 20_000);
+
+  // How the model has answered other Aldi receipts: each weight row, and the gross and tare row
+  // above it, as entries of their own under an item that kept no weight.
+  test('folds weight rows the model returned as entries of their own into their items', async () => {
+    const reply = JSON.parse(LLM_REPLY) as { lines: Record<string, unknown>[] };
+    reply.lines = reply.lines.flatMap((line) => {
+      if (line.weight === null) return [line];
+      const { weight, weightUnit, unitPrice, lineTotal } = line;
+      return [
+        { ...line, weight: null, weightUnit: null, unitPrice: lineTotal },
+        { itemNumber: null, printedText: '(G)   (T)', lineTotal: null },
+        {
+          itemNumber: null,
+          printedText: '(N)',
+          quantity: 1,
+          weight,
+          weightUnit,
+          unitPrice,
+          lineTotal,
+        },
+      ];
+    });
+    llmReply = JSON.stringify(reply);
+
+    const parsed = await settled(on, (await uploaded(on, [photo('synthetic receipt photo')])).id);
+
+    expect(parsed).toMatchObject({ status: 'PARSED', flags: [] });
+    expect(parsed.lines).toHaveLength(31);
+    expect(parsed.lines.filter((line) => line.weight !== null)).toMatchObject([
+      { itemNumber: '262770', quantity: 1, weight: 1.63, unitPrice: 0.58, lineTotal: 0.95 },
+      { itemNumber: '356558', quantity: 1, weight: 0.79, unitPrice: 1.69, lineTotal: 1.34 },
+    ]);
   }, 20_000);
 
   test('refuses the same photos twice, and flags a different photo of the same purchase', async () => {
@@ -498,4 +542,44 @@ describe('receipts query', () => {
     expect(await list(['FAILED'])).toEqual([failed.id]);
     expect(await list(['UPLOADED', 'OCR_DONE'])).toEqual([]);
   }, 20_000);
+
+  test("answers a line's discount and its savings apart", async () => {
+    const { receiptService } = on.services();
+    const { id } = await receiptService.addReceipt({
+      photos: [{ bytes: new TextEncoder().encode('synthetic photo'), contentType: 'image/jpeg' }],
+    });
+    const line = (printedText: string, over: Partial<ParsedReceiptLine>): ParsedReceiptLine => ({
+      itemNumber: null,
+      printedText,
+      description: null,
+      quantity: 1,
+      unitPrice: null,
+      weight: null,
+      weightUnit: null,
+      lineTotal: 5.49,
+      discount: null,
+      savings: null,
+      taxFlag: null,
+      flags: [],
+      ...over,
+    });
+    await receiptService.updateReceiptParse(id, {
+      merchantId: null,
+      purchasedAt: null,
+      subtotal: 9.98,
+      tax: null,
+      total: null,
+      flags: [],
+      lines: [
+        line('SYNTHETIC CHEESE', { savings: 0.5 }),
+        line('SYNTHETIC CRACKERS', { discount: 1 }),
+      ],
+    });
+
+    const receipt = (await getReceipt(on, id)).data;
+    expect(receipt?.lines).toMatchObject([
+      { discount: null, savings: 0.5 },
+      { discount: 1, savings: null },
+    ]);
+  });
 });

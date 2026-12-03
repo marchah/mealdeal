@@ -1,0 +1,82 @@
+{
+  "store": "Food Lion",
+  "purchasedAt": null,
+  "itemCount": null,
+  "subtotal": 23.25,
+  "tax": 0.93,
+  "total": 24.18,
+  "lines": [
+    {
+      "itemNumber": null,
+      "printedText": "SNICKERS IC BARS",
+      "description": "Snickers Ice Cream Bars",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 4.99,
+      "lineTotal": 4.99,
+      "discount": 0.5,
+      "taxFlag": "A"
+    },
+    {
+      "itemNumber": null,
+      "printedText": "TILLAMOOK LMTD ED 2",
+      "description": "Tillamook Limited Edition 2",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 5.49,
+      "lineTotal": 5.49,
+      "discount": 0,
+      "taxFlag": "A"
+    },
+    {
+      "itemNumber": null,
+      "printedText": "FL ULT BTR MW POPCOR",
+      "description": "Fluffernutter Microwave Popcorn",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 2.99,
+      "lineTotal": 2.99,
+      "discount": 0.79,
+      "taxFlag": "A"
+    },
+    {
+      "itemNumber": null,
+      "printedText": "PRNGL BBQ GRB N GO",
+      "description": "Pringles BBQ Grill & Go",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 1.0,
+      "lineTotal": 1.0,
+      "discount": 0,
+      "taxFlag": "A"
+    },
+    {
+      "itemNumber": null,
+      "printedText": "COKE ZERO 6B/16.9Z",
+      "description": "Coke Zero 6 Pack 16.9oz",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 4.39,
+      "lineTotal": 4.39,
+      "discount": 4.39,
+      "taxFlag": "B"
+    },
+    {
+      "itemNumber": null,
+      "printedText": "COKE ZERO 6B/16.9Z",
+      "description": "Coke Zero 6 Pack 16.9oz",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 4.39,
+      "lineTotal": 4.39,
+      "discount": 4.39,
+      "taxFlag": "B"
+    }
+  ]
+}

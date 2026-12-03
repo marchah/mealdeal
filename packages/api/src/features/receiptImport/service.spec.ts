@@ -73,6 +73,7 @@ const line: ParsedReceiptLine = {
   weightUnit: null,
   lineTotal: 0.96,
   discount: null,
+  savings: null,
   taxFlag: 'FB',
   flags: [],
 };
