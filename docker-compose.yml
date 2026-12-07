@@ -21,6 +21,7 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_EXTRA_BODY: ${OPENAI_EXTRA_BODY:-}
       GEOCODER_BASE_URL: ${GEOCODER_BASE_URL:-https://nominatim.openstreetmap.org}
       GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-MealDeal/0.1 (+https://github.com/marchah/mealdeal)}
       COUPON_INGEST_ENABLED: ${COUPON_INGEST_ENABLED:-false}

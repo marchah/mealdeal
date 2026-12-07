@@ -16,6 +16,7 @@ const CONFIG = {
   OPENAI_BASE_URL: 'http://localhost:1234/v1',
   OPENAI_API_KEY: 'not-needed',
   OPENAI_MODEL: 'test-model',
+  OPENAI_EXTRA_BODY: null,
 };
 
 function replyWith(content: Maybe<string>, finishReason = 'stop') {
@@ -41,6 +42,32 @@ describe('openaiAdapter', () => {
         ],
       }),
     );
+  });
+
+  it('merges the extra body into the request, after the defaults', async () => {
+    createCompletion.mockResolvedValueOnce({ choices: [{ message: { content: '{}' } }] });
+
+    await openaiAdapterFactory({
+      config: {
+        ...CONFIG,
+        OPENAI_EXTRA_BODY: {
+          provider: 'openai-codex',
+          model_options: { reasoning_effort: 'low' },
+          temperature: 0.5,
+        },
+      },
+    }).complete({ system: 's', user: 'u' });
+
+    expect(createCompletion.mock.lastCall?.[0]).toMatchObject({
+      model: 'test-model',
+      provider: 'openai-codex',
+      model_options: { reasoning_effort: 'low' },
+      temperature: 0.5,
+      messages: [
+        { role: 'system', content: 's' },
+        { role: 'user', content: 'u' },
+      ],
+    });
   });
 
   it('asks for deterministic output', async () => {

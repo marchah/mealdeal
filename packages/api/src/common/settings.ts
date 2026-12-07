@@ -7,6 +7,19 @@ import type { Maybe } from './types';
 // so they visibly mirror the environment variables they come from. Validated once at startup
 // so a misconfigured deploy fails fast with a clear message.
 
+function parseJsonObject(text: string, ctx: z.RefinementCtx): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      return value as Record<string, unknown>;
+    }
+  } catch {
+    // reported below
+  }
+  ctx.addIssue({ code: 'custom', message: 'must be a JSON object, e.g. {"provider": "x"}' });
+  return z.NEVER;
+}
+
 const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -75,6 +88,13 @@ const EnvSchema = z
     OPENAI_BASE_URL: z.string().default('http://localhost:1234/v1'),
     OPENAI_API_KEY: z.string().default('not-needed'),
     OPENAI_MODEL: z.string().default('qwen3.6-35b-a3b'),
+    // A JSON object merged into every completion request, for fields a server needs beyond the
+    // OpenAI ones. Hermes' API, for example, takes the provider and the reasoning effort as
+    // {"provider": "openai-codex", "model_options": {"reasoning_effort": "low"}}.
+    OPENAI_EXTRA_BODY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().transform(parseJsonObject).optional(),
+    ),
 
     GEOCODER_BASE_URL: z
       .string()
@@ -143,6 +163,8 @@ export interface LlmSettings {
   OPENAI_BASE_URL: string;
   OPENAI_API_KEY: string;
   OPENAI_MODEL: string;
+  /** Merged into each completion request after the defaults. */
+  OPENAI_EXTRA_BODY: Maybe<Record<string, unknown>>;
 }
 
 /** Address-geocoding settings. Kept separate so adapters do not need all application settings. */
@@ -193,6 +215,7 @@ export function parseSettings(env: NodeJS.ProcessEnv) {
     OPENAI_BASE_URL: ENV.OPENAI_BASE_URL,
     OPENAI_API_KEY: ENV.OPENAI_API_KEY,
     OPENAI_MODEL: ENV.OPENAI_MODEL,
+    OPENAI_EXTRA_BODY: ENV.OPENAI_EXTRA_BODY ?? null,
     GEOCODER_BASE_URL: ENV.GEOCODER_BASE_URL,
     GEOCODER_USER_AGENT: ENV.GEOCODER_USER_AGENT,
     USER_LOCATION: ENV.USER_LOCATION ?? null,
