@@ -26,6 +26,17 @@ describe('parseSettings', () => {
     );
   });
 
+  it('parses OPENAI_EXTRA_BODY as a JSON object, and treats empty as unset', () => {
+    expect(
+      parseSettings({ OPENAI_EXTRA_BODY: '{"provider":"openai-codex"}' }).OPENAI_EXTRA_BODY,
+    ).toEqual({ provider: 'openai-codex' });
+    expect(parseSettings({ OPENAI_EXTRA_BODY: '' }).OPENAI_EXTRA_BODY).toBeNull();
+    expect(parseSettings({}).OPENAI_EXTRA_BODY).toBeNull();
+    for (const bad of ['[1]', 'null', 'not json']) {
+      expect(() => parseSettings({ OPENAI_EXTRA_BODY: bad })).toThrow('must be a JSON object');
+    }
+  });
+
   it('treats Docker Compose’s empty USER_LOCATION value as unset', () => {
     expect(parseSettings({ USER_LOCATION: '' }).USER_LOCATION).toBeNull();
   });

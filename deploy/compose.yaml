@@ -50,6 +50,9 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-http://localhost:1234/v1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-not-needed}
       OPENAI_MODEL: ${OPENAI_MODEL:-qwen3.6-35b-a3b}
+      # A JSON object merged into every completion request, for fields beyond the OpenAI ones.
+      # Hermes' API, for example: '{"provider": "openai-codex", "model_options": {"reasoning_effort": "low"}}'.
+      OPENAI_EXTRA_BODY: ${OPENAI_EXTRA_BODY:-}
 
       # Mailbox to ingest. Set IMAP_USER + IMAP_PASSWORD (a Gmail APP password) as Portainer
       # stack env vars, then set INGEST_INLINE=1 and redeploy. Leaving them empty is safe.

@@ -24,6 +24,8 @@ export function openaiAdapterFactory({ config }: { config: LlmSettings }): JsonC
         { role: 'system', content: request.system },
         { role: 'user', content: request.user },
       ],
+      // Fields a server needs beyond the OpenAI ones (OPENAI_EXTRA_BODY), merged last.
+      ...config.OPENAI_EXTRA_BODY,
     });
     const choice = completion.choices[0];
     return {
