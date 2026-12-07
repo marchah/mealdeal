@@ -1,0 +1,94 @@
+{
+  "store": "Walmart",
+  "purchasedAt": "2026-11-08T15:57",
+  "itemCount": 7,
+  "subtotal": 180.72,
+  "tax": 12.95,
+  "total": 193.67,
+  "lines": [
+    {
+      "itemNumber": "051053134270",
+      "printedText": "RADI0REDSANT",
+      "description": "Radio Red Santa",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 34.92,
+      "lineTotal": 34.92,
+      "discount": null,
+      "taxFlag": "X"
+    },
+    {
+      "itemNumber": "093314000780",
+      "printedText": "OZT2PK",
+      "description": "Oz T2Pk",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 1.84,
+      "lineTotal": 1.84,
+      "discount": null,
+      "taxFlag": "X"
+    },
+    {
+      "itemNumber": "010228249750",
+      "printedText": "ICE CRYSTALS",
+      "description": "Ice Crystals",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 3.97,
+      "lineTotal": 3.97,
+      "discount": null,
+      "taxFlag": "X"
+    },
+    {
+      "itemNumber": "769678257000",
+      "printedText": "FC CHATEAU",
+      "description": "FC Chateau",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 5.77,
+      "lineTotal": 5.77,
+      "discount": null,
+      "taxFlag": "X"
+    },
+    {
+      "itemNumber": "012000016720",
+      "printedText": "STARBUCKS",
+      "description": "Starbucks",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 2.94,
+      "lineTotal": 2.94,
+      "discount": null,
+      "taxFlag": "R"
+    },
+    {
+      "itemNumber": "049000040860",
+      "printedText": "COKE ZERO 20",
+      "description": "Coke Zero 20",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 2.28,
+      "lineTotal": 2.28,
+      "discount": null,
+      "taxFlag": "F"
+    },
+    {
+      "itemNumber": "810087847910",
+      "printedText": "CHFMN ESPRS0",
+      "description": "Chfman Esprso",
+      "quantity": 1,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": 129.0,
+      "lineTotal": 129.0,
+      "discount": null,
+      "taxFlag": "X"
+    }
+  ]
+}

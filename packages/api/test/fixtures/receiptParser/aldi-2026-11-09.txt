@@ -1,0 +1,55 @@
+Garher, NC
+https://help.aldi.us
+Your cashier today was XXXXXX
+385051 RstdGr1ic/Marinara   1.79 FB
+343190 Redcd Sodium Broth   1.35 FB
+367552 13.7 Iced Coffee   1.69 FB
+385111 Pasta Sauce 24oz   1.79 FB
+343190 Redcd Sodium Broth   1.35 FB
+345182 Chicken Broth   1.79 FB
+343298 Beef Veg Stock   1.39 FB
+343298 Beef Veg Stock   1.39 FB
+608470 Poppi Cran Fizz   1.99 FD
+385448 Sourdough Loaf   3.49 FB
+381687 Pita Breads   2.59 FB
+344685 Evryd Plate 10in   8.29 ND
+356688 Yellow Potatoes   3.79 FB
+559375 Italian Pasta   1.99 FB
+306417 Filled Pasta   1.59 FB
+356432 Nave1 0ranges   2.69 FB
+356426 Mini Sweet Peppers   3.19 FB
+356412 Limes   2.45FB
+356417 Mandarins   2.69 FB
+471735 Seedless Lemon 11b   2.89 FB
+356527 Celery   0.95 FB
+356461 0rg Mixed Greens   2.79 FB
+356387 GreenPeppers   2.65 FB
+356558 Envy Apples LRW   2.84 FB
+(G) 1.691b-   (T) 0.011b
+(N) 1.68 1b x   1.69/1b
+356628 Seedless Cucumber   0.75 FB
+356482 Autumn Crisp Grape   5.99 FB
+356531 Cherub Tomatoes   1.99 FB
+344824 Hawaiian/Thai Chix   6.39 FB
+423908 Unsalted Butter   2.69 FB
+759498 Cream CheeseSpread   1.69 FB
+382929 Cottage Cheese   2.85 FB
+384651 Pasture Raised Egg   3.49 FB
+5   Mastercard   87.49
+***************0000 PIN
+11/09/26 14:40 Ref/Seq # 000000
+Trace # 000000
+Auth # XXXXXX
+AID XXXXXXXXXXXXXX
+TVR 0000000000
+IAD 00000000000000000000000000000000
+XXXX
+TSI XXXX   ARC 00   EntryMode 00
+++APPROVED++
+SUBTOTAL   85.25
+D-Taxable @7.250%   0.75
+B-Taxab1e @2.000%   1.49
+AMOUNT DUE   87.49
+TOTA   $87.49
+ITEMS
+dit Card   $87.49

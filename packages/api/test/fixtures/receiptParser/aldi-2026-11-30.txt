@@ -1,0 +1,61 @@
+ALDI
+Store #93
+1315 Kildaire Farm Road
+Cary, NC
+https://help.aldi.us
+Your cashier today was XXXXXX
+382965 Frt Cocktail   1.59 FB
+717271 B1ack Beans   0.85 FB
+382965 Frt Cocktail   1.59 FB
+719975 Kidney beans   0.85 FB
+346659 Entertainment Crck   1.79 FB
+399005 Assorted Couscous   1.65 FB
+345182 Chicken Broth   1.79 FB
+460585 0rg 90 Sec Grains   1.99 FB
+382247 Corn Starch   1.85 FB
+343332 Breakfast Biscuit   3.25 FB
+306417 Fi1led Pasta   1.59 FB
+365992 Tortilla Chips   2.49 FB
+341878 Ye11ow 0nions   1.49 FB
+356661 Sweet Potatoes   2.09 FB
+356644 Spring Mix   1.15 FB
+356398 Jalapeno Peppers   0.79 FB
+356509 Brussels Sprouts   2.95 FB
+356537 Cilantro   0.75 FB
+634778 0rg Roma Tomatoes   2.39 FB
+659295 MX Street Corn Kit   2.95 FB
+356494 Bartlett Pears   2.99FB
+356646 Strawberries   4.19 FB
+356628 Seedless Cucumber   0.89 FB
+356439 0rganic Avocados   2.99 FB
+356419 Mangoes   1.78 FB
+2@   0.89
+356596 Pomegranate   3.38 FB
+2@   1.69
+320194 MooTubes Asst Var   1.85 FB
+771257 Gngrbrd or Hny Van   3.99 FB
+343774 Tilapia Fillets   6.25 FB
+382849 B1ck Angs Btm Rnd   24.14 FB
+385448 Sourdough Loaf   3.49 FB
+384977 French Baguette   1.75 FB
+384651 Pasture Raised Egg   3.49 FB
+Mastercard   98.96
+***************0000 PIN
+11/30/26 11:44 Ref/Seq # 000000
+Trace # 000000
+Auth # XXXXXX
+AID XXXXXXXXXXXXXX
+TVR 0000000000
+IAD 00000000000000000000000000000000
+XXXX
+TSI XXXX   ARC 00   EntryMode 00
+++APPROVED++
+SUBTOTAL
+B-Taxable @2.000%   97.02
+AMOUNT DUE   1.94
+TOTA   98.96
+35 ITEMS   $98.96
+Credit Card
+$98.96
+*0000 X000/000/000 11/30/26 11:44AM
+www.aldi.us/signup

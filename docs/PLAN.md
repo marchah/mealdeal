@@ -161,7 +161,7 @@ deployed is tracked outside this repo; MealDeal only needs `OCR_BASE_URL`.
 |---|---|---|
 | `receipts` | id, merchant_id (FK, nullable), purchased_at, status, failed_stage, error, ocr_text, ocr_engine, subtotal, tax, total, image_hash, created_at | `status`: UPLOADED → OCR_DONE → PARSED → READY → CONFIRMED, or FAILED with `failed_stage`. `image_hash` (unique; slice 4) refuses the same photos uploaded twice. Slice 4 adds `flags`, a JSON list of `ReceiptFlag`: the item-count check compares against a count the receipt prints and no column stores, so the receipt-level flags cannot be re-derived at read time. |
 | `receipt_images` | id, receipt_id (FK, cascade), position, path, content_type, bytes | A long receipt is several photos, in order — unique on (receipt_id, position). Files under `RECEIPTS_DIR`; `path` is relative to it. |
-| `receipt_lines` | id, receipt_id (FK, cascade), position, item_number (nullable), printed_text, description, quantity, unit_price, weight, weight_unit, line_total, discount, tax_flag, flags, pantry_item_id (FK, set null, nullable), size_amount, size_unit, match_source, decision, price_entry_id (FK, set null, nullable) | Unique on (receipt_id, position). `match_source`: ALIAS / SUGGESTED / MANUAL. `decision`: PENDING / INCLUDE / EXCLUDE / IGNORE_ALWAYS. `flags`: a JSON list of `ReceiptLineFlag`. `price_entry_id` is what makes confirm idempotent. Both links set null: a deleted item or entry un-matches the line rather than erasing what the receipt printed. |
+| `receipt_lines` | id, receipt_id (FK, cascade), position, item_number (nullable), printed_text, description, quantity, unit_price, weight, weight_unit, line_total, discount, savings, tax_flag, flags, pantry_item_id (FK, set null, nullable), size_amount, size_unit, match_source, decision, price_entry_id (FK, set null, nullable) | Unique on (receipt_id, position). `match_source`: ALIAS / SUGGESTED / MANUAL. `decision`: PENDING / INCLUDE / EXCLUDE / IGNORE_ALWAYS. `flags`: a JSON list of `ReceiptLineFlag`. `savings` (nullable, from slice 0's second pass): a "You saved" amount printed under a price that is already what was paid, as Food Lion prints it — informational, already in `line_total`, so no check subtracts it; slice 6 marks the entry `onSale` from it as from `discount`. `price_entry_id` is what makes confirm idempotent. Both links set null: a deleted item or entry un-matches the line rather than erasing what the receipt printed. |
 | `receipt_aliases` | id, merchant_id (FK), match_key, printed_text, pantry_item_id (FK, cascade, nullable), size_amount, size_unit, ignored, created_at, updated_at | Unique on (merchant_id, match_key) — `item:<number>` when printed, else `text:<folded text>` (decision 5; case, whitespace and the 0/O, 1/l/I look-alikes folded — `receiptAliasMatchKey`). `printed_text` is kept for display. Null item + `ignored` = always ignore at this store. |
 | `price_entries` | + receipt_id (FK, nullable, ON DELETE set null) | Deleting a receipt keeps the prices it produced: the history is the precious part, the same reasoning as `archived`. |
 
@@ -235,6 +235,10 @@ Each slice is one reviewable PR. `pnpm check` green + the required test tiers be
    or a missed line.
    Tests: unit on every slice-0 fixture with recorded model responses; every check at and just past
    its boundary; a malformed response rejected; truncation.
+   Revised by slice 0's second pass: weight, multi-buy, discount and savings rows the model returns
+   as entries of their own are folded into their item in code; a printed item count is kept only
+   when its digits stand beside ITEMS in the OCR text; and a "You saved" note under a price that is
+   already net goes to `savings`, not `discount`.
    Deps: [0].
 
 3. **DB + entities: `receipt`, `receiptAlias`.** The tables above, `price_entries.receipt_id` and
@@ -287,7 +291,10 @@ Each slice is one reviewable PR. `pnpm check` green + the required test tiers be
    gives the item and pack size, or ignore. Otherwise one text-only LLM call with the unmatched lines
    and the pantry catalog (name, brand, usual size) suggests an item or none; an id not in the
    catalog is dropped. Pack size: the learned name's, then the item's usual size, then left for you.
-   A line sold by weight takes its weight as the size.
+   A line sold by weight takes its weight as the size. When a line's item number has no learned
+   name, fall back to its printed text, compared folded against the `printed_text` of the names
+   learned at that store: a faded number misreads (`901863` for 1901863 on slice 0's second pass),
+   and would otherwise miss the name learned under the right one.
    Tests: unit — learned-name hit, learned ignore, a name learned at another store not applied, an
    invented id dropped, the size order, a weighted line; integration.
    Deps: [3, 4].
@@ -300,8 +307,11 @@ Each slice is one reviewable PR. `pnpm check` green + the required test tiers be
    on the lines and receipt they concern. Repeated rows of one item at one price confirm as a
    single entry with that quantity. `Mutation.confirmReceipt(id, lines)` creates any new
    items, adds price entries (source RECEIPT, the receipt's store, `observedAt` = purchase date,
-   `onSale` when discounted), learns names (item + pack size, or ignore) and marks the receipt
-   CONFIRMED — idempotent per line. (`deleteReceipt(id)` landed with slice 4.)
+   `onSale` when the line has a `discount` or `savings`), learns names (item + pack size, or
+   ignore) and marks the receipt CONFIRMED — idempotent per line. (`deleteReceipt(id)` landed with
+   slice 4.) An undated receipt — Food Lion's prints no date — never gets slice 4's
+   possible-duplicate check (`hasPurchaseTwin` in `features/receiptImport/service.ts` returns early
+   without a purchase date), so once review supplies the date, confirm should run that check.
    Tests: unit — new item, name learned with its size, Exclude vs Always ignore, a blank line
    skipped, a re-run after a partial failure creates no duplicates, confirming a confirmed receipt
    refused; integration — confirm end to end, the entries visible through `PantryItem.priceEntries`
@@ -338,6 +348,46 @@ Indra OCR; timing and memory on the deployment host (slice 1 measured x86 with o
 Rosetta on an M3 Max: 14 s at 10 threads, 29 s at 4, ~6 GB peak), with OpenVINO or ONNX as the
 alternatives if that is too slow or too large; and a check that the photo includes the receipt's
 header.
+
+## Slice 0 — second pass (2026-12-03, six receipts)
+
+The first pass's Aldi receipt as the control, two more from Aldi, and one each from Costco, Food
+Lion and Walmart, through the code as built: PP-OCRv6 medium natively on the M3 Max (the OCR
+image's pins: paddleocr 3.7.0, paddlepaddle 3.2.2), `rebuildPrintedRows`, and the receipt parser
+against Qwen3.6-35B-A3B on llama-server, with Aldi, Costco, Food Lion and Harris Teeter as the
+known stores. Every parsed line was checked against the photo.
+
+| Stage | Result |
+|---|---|
+| PP-OCRv6 **medium** | Every item price and discount on all six right (121 amounts), including a faded 2.85 that reads as 2.35 by eye. 41–48 s a photo, 46–103 boxes, ~14 GB peak memory. Misses: two faded Costco item numbers (`901863` for 1901863, and one cut to five digits), an item count whose first digit is lost in a fold, and Costco's white-on-black date (its footer repeats it). The control read box for box as in the first pass. |
+| Row rebuild | Every item paired with its price on all six. One totals block (Aldi, paper curled the other way from the page's tilt) paired each amount with the label below it; the model still read the subtotal, tax and total right. Nine boxes were specks on the table beside the receipt: the 0.5 cutoff dropped seven and nothing real, and the two it kept (0.70, 0.72) did no harm. |
+| Qwen3.6-35B-A3B parse | Store right on all six: Costco from "Costco Visa" with its logo cut off, Walmart (not a known store) by name. Every date right, and Food Lion's (none printed) left null. The control was unchanged: 31 lines, no flags. Elsewhere, rows that continue the item above came back as lines of their own: Aldi's `2 @ 0.89` multi-buy rows, a `(N)` weight row (even though the prompt covers it, and the control's parsed right), and Costco's two instant savings, which the parser then dropped for having no total. Food Lion's "You saved" rows, informational because its prices are already net, were subtracted as discounts, two of them from the wrong item. Two values that are not printed were made up: an item count whose digits were cut off, and Food Lion's subtotal. 0.75–3.8k output tokens: 61 s for the control at 58 tok/s, and 2–4 min each for the rest while the machine was short of memory. |
+| Checks | Every receipt that parsed wrong was flagged, each time by the subtotal check, and the two that parsed right raised nothing. One flag had a bad basis: an item-count mismatch against the made-up count, which a correct parse would raise too. One check passed by chance: 35 lines parsed where 33 rows and 35 items were printed. |
+| Indra OCR | Not run (install blocked). |
+
+What it changed: receipts do not break at OCR or the row rebuild. They break at the parse, and
+always at a row that continues the item above it. Those rows come in three known shapes: a weight
+row, a multi-buy row, and a discount row that names its item (`0000399032 /1901863 20.00-A`). So
+the parser now folds them into their item in code rather than trusting the prompt. A weight or
+multi-buy row with no item number, whose total is the item's own or none, becomes that item's
+weight, quantity and unit price, looking past the amount-less gross and tare rows. An entry that
+holds only a discount (or a saving) goes to the item whose number it prints, matched on the end of
+the number since OCR drops a faded leading digit, and otherwise to the item above; it is no longer
+dropped. A printed item count is kept only when its digits stand beside ITEMS in the OCR text. With
+those, this pass's recorded replies for all three Aldi receipts, Costco and Walmart parse with
+every line right and no flags; the five are now parser fixtures, redacted. Food Lion's "You saved"
+notes have a place of their own, a nullable `savings` on the line that no check subtracts, and
+they are the on-sale signal slice 6 wants. The prompt now asks for `savings`, for a multi-buy row
+to join its item, for a discount to go to the item it numbers, and for the item count and subtotal
+only when printed. Food Lion's recorded reply still subtracts its notes as discounts, which code
+cannot tell from real ones, so it stays flagged. The exact subtotal check caught every error here,
+so it stays exact.
+
+Still to do: run the revised prompt against the model on all six — **not verified**: this pass's
+model server was stopped for memory before the prompt changes could be tried, and was still down
+when they landed; if the model still invents a subtotal, check it in code the way the item count
+is. Harris Teeter (none yet) and a second receipt each from Costco, Food Lion and Walmart; Indra
+OCR; timing and memory on the deployment host.
 
 ## Follow-ups (deliberately deferred)
 
